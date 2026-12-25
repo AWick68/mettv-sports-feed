@@ -249,11 +249,8 @@ def slugify(text: str) -> str:
     return s[:64] if s else "event"
 
 
-def normalize_sport(raw_sport: str, raw_league: str, raw_title: str) -> str:
-    s = fold_tr(f"{raw_sport} {raw_league}")
-    if any(k in s for k in ("futbol", "soccer", "football", "super lig", "sampiyonlar ligi", "premier", "la liga", "serie a", "bundesliga", "ligue 1")):
-        return "FOOTBALL"
-    if any(k in s for k in ("basket", "nba", "euroleague", "eurocup", "bsl", "kbsl")):
+def _match_sport_label(s: str) -> str | None:
+    if any(k in s for k in ("basket", "nba", "euroleague", "eurocup", "bsl", "kbsl", "tbf")):
         return "BASKETBALL"
     if any(k in s for k in ("voley", "volley", "sultanlar", "efeler", "kupa voley")):
         return "VOLLEYBALL"
@@ -263,6 +260,21 @@ def normalize_sport(raw_sport: str, raw_league: str, raw_title: str) -> str:
         return "TENNIS"
     if any(k in s for k in ("boks", "box", "mma", "ufc", "dovus", "gures", "kickboks", "muay thai", "karate", "tekvando", "judo")):
         return "COMBAT"
+    if any(k in s for k in ("futbol", "soccer", "football", "super lig", "sampiyonlar ligi", "premier", "la liga", "serie a", "bundesliga", "ligue 1")):
+        return "FOOTBALL"
+    return None
+
+
+def normalize_sport(raw_sport: str, raw_league: str, raw_title: str) -> str:
+    rs = fold_tr(raw_sport)
+    if rs:
+        direct = _match_sport_label(rs)
+        if direct is not None:
+            return direct
+    combined = fold_tr(f"{raw_sport} {raw_league}")
+    matched = _match_sport_label(combined)
+    if matched is not None:
+        return matched
     t = fold_tr(raw_title)
     if any(k in t for k in ("ufc", "grand prix", "gp")):
         return "COMBAT" if "ufc" in t else "MOTORSPORT"
