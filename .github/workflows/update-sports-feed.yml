@@ -1,0 +1,67 @@
+name: Update Sports Feed
+
+on:
+  schedule:
+    - cron: "15 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sports-feed-update
+  cancel-in-progress: true
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install --quiet beautifulsoup4
+
+      - name: Build sports schedule JSON
+        run: |
+          python scripts/build_sports_feed.py --output /tmp/sports_today.json
+          python -c "
+          import json
+          with open('/tmp/sports_today.json', encoding='utf-8') as f:
+              data = json.load(f)
+          count = len(data.get('events', []))
+          print(f'Validated {count} events from {data.get(\"source\")}')
+          assert count > 0, 'No sports events generated'
+          "
+
+      - name: Publish to orphan sports-feed branch
+        run: |
+          set -euo pipefail
+          WORK=$(mktemp -d)
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin sports-feed >/dev/null 2>&1; then
+            git clone --depth 1 --branch sports-feed "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$WORK"
+          else
+            mkdir -p "$WORK"
+            cd "$WORK"
+            git init -b sports-feed
+            git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+            cd - >/dev/null
+          fi
+
+          cp /tmp/sports_today.json "$WORK/sports_today.json"
+          cd "$WORK"
+          git add sports_today.json
+          if git diff --cached --quiet; then
+            echo "No changes to sports_today.json"
+            exit 0
+          fi
+          git commit -m "chore(sports): update daily sports schedule ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+          git push origin sports-feed
