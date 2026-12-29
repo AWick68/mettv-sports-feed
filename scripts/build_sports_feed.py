@@ -490,40 +490,70 @@ def fetch_espn_fallback(date_str: str) -> list[dict[str, Any]]:
     return events
 
 
+def _fetch_day_events(
+    date_str: str,
+    include_homepage_fallback: bool,
+    sources_used: list[str],
+) -> list[dict[str, Any]]:
+    day_events: list[dict[str, Any]] = []
+    primary_urls = (
+        [f"https://www.sporekrani.com/home/day/{date_str}", "https://www.sporekrani.com/"]
+        if include_homepage_fallback
+        else [f"https://www.sporekrani.com/home/day/{date_str}"]
+    )
+    for url in primary_urls:
+        try:
+            page = fetch_url(url, timeout=20)
+            parsed = parse_sporekrani_html(page, date_str)
+            if parsed:
+                day_events = parsed
+                if "sporekrani" not in sources_used:
+                    sources_used.append("sporekrani")
+                break
+        except (urllib.error.URLError, TimeoutError, Exception) as exc:
+            print(f"[warn] Primary fetch failed for {url}: {exc}", file=sys.stderr)
+
+    if not day_events:
+        fallback = fetch_espn_fallback(date_str)
+        if fallback:
+            day_events = fallback
+            if "espn" not in sources_used:
+                sources_used.append("espn")
+
+    return day_events
+
+
 def build_feed(now_tr: datetime | None = None) -> dict[str, Any]:
     now_tr = now_tr or datetime.now(TSI)
+    now_ms = int(now_tr.timestamp() * 1000)
     today = now_tr.date()
     dates = [today.isoformat(), (today + timedelta(days=1)).isoformat()]
 
     all_events: list[dict[str, Any]] = []
     sources_used: list[str] = []
 
-    for idx, date_str in enumerate(dates):
-        day_events: list[dict[str, Any]] = []
-        primary_urls = (
-            [f"https://www.sporekrani.com/home/day/{date_str}", "https://www.sporekrani.com/"]
-            if idx == 0
-            else [f"https://www.sporekrani.com/home/day/{date_str}"]
+    # Keep still-live matches that kicked off before midnight (TSİ 00:00–04:59 window)
+    if now_tr.hour < 5:
+        yesterday_str = (today - timedelta(days=1)).isoformat()
+        yesterday_events = _fetch_day_events(
+            date_str=yesterday_str,
+            include_homepage_fallback=False,
+            sources_used=sources_used,
         )
-        for url in primary_urls:
-            try:
-                page = fetch_url(url, timeout=20)
-                parsed = parse_sporekrani_html(page, date_str)
-                if parsed:
-                    day_events = parsed
-                    if "sporekrani" not in sources_used:
-                        sources_used.append("sporekrani")
-                    break
-            except (urllib.error.URLError, TimeoutError, Exception) as exc:
-                print(f"[warn] Primary fetch failed for {url}: {exc}", file=sys.stderr)
+        carryover_live = [ev for ev in yesterday_events if ev.get("endEpochMs", 0) > now_ms]
+        if carryover_live:
+            print(
+                f"[info] Carrying over {len(carryover_live)} still-live event(s) from {yesterday_str}",
+                file=sys.stderr,
+            )
+            all_events.extend(carryover_live)
 
-        if not day_events:
-            fallback = fetch_espn_fallback(date_str)
-            if fallback:
-                day_events = fallback
-                if "espn" not in sources_used:
-                    sources_used.append("espn")
-
+    for idx, date_str in enumerate(dates):
+        day_events = _fetch_day_events(
+            date_str=date_str,
+            include_homepage_fallback=(idx == 0),
+            sources_used=sources_used,
+        )
         all_events.extend(day_events)
 
     # Deduplicate by id across days just in case
@@ -538,7 +568,7 @@ def build_feed(now_tr: datetime | None = None) -> dict[str, Any]:
 
     return {
         "schemaVersion": 1,
-        "generatedAtEpochMs": int(now_tr.timestamp() * 1000),
+        "generatedAtEpochMs": now_ms,
         "timezone": "Europe/Istanbul",
         "source": "+".join(sources_used) if sources_used else "none",
         "dates": dates,
