@@ -39,6 +39,18 @@ jobs:
           assert count > 0, 'No sports events generated'
           "
 
+      - name: Build league standings JSON
+        run: |
+          python scripts/build_standings_feed.py --output /tmp/standings.json
+          python -c "
+          import json
+          with open('/tmp/standings.json', encoding='utf-8') as f:
+              data = json.load(f)
+          count = len(data.get('leagues', []))
+          print(f'Validated {count} leagues from {data.get(\"source\")}')
+          assert count >= 5, 'Too few standings leagues generated'
+          "
+
       - name: Publish to orphan sports-feed branch
         run: |
           set -euo pipefail
@@ -57,11 +69,12 @@ jobs:
           fi
 
           cp /tmp/sports_today.json "$WORK/sports_today.json"
+          cp /tmp/standings.json "$WORK/standings.json"
           cd "$WORK"
-          git add sports_today.json
+          git add sports_today.json standings.json
           if git diff --cached --quiet; then
-            echo "No changes to sports_today.json"
+            echo "No changes to sports_today.json or standings.json"
             exit 0
           fi
-          git commit -m "chore(sports): update daily sports schedule ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+          git commit -m "chore(sports): update daily sports schedule and standings ($(date -u +'%Y-%m-%d %H:%M UTC'))"
           git push origin sports-feed
